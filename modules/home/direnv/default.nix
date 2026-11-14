@@ -48,7 +48,16 @@ in
         }
       '';
 
-      nix-direnv.enable = true;
+      nix-direnv = {
+        enable = true;
+        package = pkgs.nix-direnv.overrideAttrs (old: {
+          src = old.src.overrideAttrs (oldSrc: {
+            patches = (oldSrc.patches or [ ]) ++ [
+              ./patches/refresh-gcroots-skip-rc-files.patch
+            ];
+          });
+        });
+      };
     };
   };
 }

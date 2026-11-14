@@ -1,0 +1,23 @@
+Stops refreshing the GC roots from also touching the cached `.rc` files. Their
+modification times decide whether the cache is up to date, so a load that was in
+flight when a watched file changed made the change go unnoticed.
+
+diff --git a/direnvrc b/direnvrc
+--- a/direnvrc
++++ b/direnvrc
+@@ -217,7 +217,14 @@
+   local layout_dir
+   layout_dir=$(direnv_layout_dir)
+
+-  if ! touch -h "${layout_dir}"/flake-profile-* "${layout_dir}"/flake-inputs/* "${layout_dir}"/nix-profile-* 2>/dev/null; then
++  # Skips the `.rc` files, whose modification times decide whether the cached
++  # environments are still up to date.
++  local paths=() path
++  for path in "${layout_dir}"/flake-profile-* "${layout_dir}"/flake-inputs/* "${layout_dir}"/nix-profile-*; do
++    [[ $path == *.rc ]] || paths+=("$path")
++  done
++
++  if ! touch -h "${paths[@]}" 2>/dev/null; then
+     _nix_direnv_warning "could not refresh gcroots; layout directory may be read-only"
+   fi
+ }
