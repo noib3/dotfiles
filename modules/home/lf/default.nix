@@ -163,6 +163,13 @@ in
           }}
         '';
 
+        copy-path =
+          let
+            copy =
+              if isDarwin then "/usr/bin/pbcopy" else lib.getExe' pkgs.wl-clipboard "wl-copy";
+          in
+          ''%printf '%s' "$f" | ${copy} && echo "Copied $f"'';
+
         touch = ''%touch "$@"; lf -remote "send $id select '$@'"'';
         mkdir = ''%mkdir -p "$@"; lf -remote "send $id select '$@'"'';
         make-ex = ''%${chmod} -R u+x $fx; lf -remote "send $id reload"'';
@@ -271,6 +278,7 @@ in
         "+" = "make-ex";
         "-" = "jump-prev";
         "<enter>" = "push $";
+        "<c-o>" = "copy-path";
         "<super-d>" = "fuzzy-cd";
         "<super-e>" = "fuzzy-edit";
         "<super-r>" = "fuzzy-ripgrep";
