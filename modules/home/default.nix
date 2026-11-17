@@ -170,6 +170,7 @@ in
     macOSProfile.enable = isDarwin;
     macosDefaults.enable = isDarwin;
     neovim.enable = true;
+    proton-pass.enable = true;
     ripgrep.enable = true;
     rust.enable = true;
     ssh.enable = true;

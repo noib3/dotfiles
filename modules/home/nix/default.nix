@@ -6,6 +6,8 @@
 }:
 
 let
+  cfg = config.modules.nix;
+
   nix = pkgs.nixVersions.latest;
 
   nixWrapper = pkgs.writeShellApplication {
@@ -41,8 +43,23 @@ let
       NIX_USER_CONF_FILES = "";
     };
   };
+  accessTokensFile = "${config.xdg.stateHome}/nix/access-tokens.conf";
 in
 {
+  options.modules.nix.accessTokens = lib.mkOption {
+    type = lib.types.attrsOf lib.types.singleLineStr;
+    default = { };
+    example = lib.literalExpression ''
+      { "github.com" = "/run/secrets/github-token"; }
+    '';
+    description = ''
+      The files holding the access tokens Nix fetches private inputs with, by
+      host, e.g. `github.com` or `gitlab.com`. Each file's contents is the
+      token as Nix's `access-tokens` setting expects it. A host whose file
+      can't be read gets no token.
+    '';
+  };
+
   config = {
     home.packages = with pkgs; [
       # We add the original Nix package because it contains the legacy nix-*
@@ -65,6 +82,9 @@ in
         use-xdg-base-directories = true;
         warn-dirty = false;
       };
+      extraOptions = lib.mkIf (cfg.accessTokens != { }) ''
+        !include ${accessTokensFile}
+      '';
     };
 
     # Make `nix develop` and `nix shell` use fish instead of bash.
@@ -83,5 +103,23 @@ in
     '';
 
     programs.nix-index.enable = true;
+
+    home.activation.nixAccessTokens = lib.mkIf (cfg.accessTokens != { }) (
+      lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        tokens=()
+        ${lib.concatStrings (
+          lib.mapAttrsToList (host: file: ''
+            if [ -r ${lib.escapeShellArg file} ]; then
+              tokens+=(${lib.escapeShellArg host}="$(cat ${lib.escapeShellArg file})")
+            else
+              warnEcho "Couldn't read the access token of ${host} from ${file}."
+            fi
+          '') cfg.accessTokens
+        )}
+        run mkdir -p ${lib.escapeShellArg (dirOf accessTokensFile)}
+        (umask 077 && printf 'access-tokens = %s\n' "''${tokens[*]}" > ${lib.escapeShellArg "${accessTokensFile}.tmp"})
+        run mv ${lib.escapeShellArg "${accessTokensFile}.tmp"} ${lib.escapeShellArg accessTokensFile}
+      ''
+    );
   };
 }
