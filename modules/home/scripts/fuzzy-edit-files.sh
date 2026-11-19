@@ -8,8 +8,10 @@ root="${root:-$HOME}"
 
 cd "$root" || exit
 
+# `list-files` is killed by SIGPIPE (status 141) if fzf exits before reading
+# the whole list.
 if selected_files="$(
-  list-files --frecent-first "$root" |
+  { list-files --frecent-first "$root" || [ $? -eq 141 ]; } |
     fzf --multi --prompt='Edit> ' --preview='preview {}'
 )"; then
   status=0
