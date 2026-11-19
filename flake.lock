@@ -622,11 +622,11 @@
         "zig-overlay": "zig-overlay"
       },
       "locked": {
-        "lastModified": 1795064245,
-        "narHash": "sha256-yt8Q1d9/Lxr3iIFbk0jHxAoyoW/cCU9dgs/UMHyv0Io=",
+        "lastModified": 1795086197,
+        "narHash": "sha256-22Pjha3MajXHmxL55HZsqyt8QMFQ1jhs9i3TxKuWAX8=",
         "owner": "noib3",
         "repo": "nvim-config",
-        "rev": "1c2913963a3b7c5b7556f9d32067915a5c0664d6",
+        "rev": "1eb3a85dc59e5f75781b82406a506bbcab884628",
         "type": "github"
       },
       "original": {

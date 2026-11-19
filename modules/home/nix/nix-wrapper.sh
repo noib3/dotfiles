@@ -43,18 +43,6 @@ find_flake_root() {
   done
 }
 
-# Given a flake root directory, compute the build-roots directory path for it.
-project_build_roots_dir() {
-  local flake_root=$1
-  local project_root hash_input hash project_name
-
-  project_root=$(canonical_dir "$flake_root") || return 1
-  hash_input=$(stable_hash_input "$project_root")
-  hash=$(hash_value "$hash_input") || return 1
-  project_name=$(sanitize_basename "$(basename "$project_root")")
-  printf '%s' "$build_roots/$hash-$project_name"
-}
-
 # --- Installable parsing ---
 
 # Checks whether a string looks like a local flake reference.
@@ -167,13 +155,64 @@ current_system() {
   nix eval --raw --impure --expr 'builtins.currentSystem' 2>/dev/null
 }
 
+# Splits a subcommand's arguments into the arrays `options`, the flags with
+# their values, `positionals`, and `rest`, the arguments from the first `--`,
+# `--command` or `-c` on, that one included.
+split_args() {
+  options=()
+  positionals=()
+  rest=()
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -- | --command | -c)
+        rest=("$@")
+        return
+        ;;
+      -*)
+        if flag_takes_2_args "$1"; then
+          options+=("$1" "$2" "$3")
+          shift 3
+        elif flag_takes_1_arg "$1"; then
+          options+=("$1" "$2")
+          shift 2
+        else
+          options+=("$1")
+          shift
+        fi
+        ;;
+      *)
+        positionals+=("$1")
+        shift
+        ;;
+    esac
+  done
+}
+
+# Checks whether `options` holds one of the given flags, alone or as
+# FLAG=VALUE.
+has_option() {
+  local option flag
+
+  for option in "${options[@]}"; do
+    for flag in "$@"; do
+      case "$option" in
+        "$flag" | "$flag"=*) return 0 ;;
+      esac
+    done
+  done
+
+  return 1
+}
+
 # --- Resolve a local installable to its flake root and build-roots dir ---
 #
-# Sets: flake_root, roots_dir
-# Returns 1 if the installable is not local or can't be resolved.
+# Sets: flake_root, roots_dir, project_root
+# Returns 1 if the installable is not local, can't be resolved, or is a flake in
+# a temporary directory, which gets no roots.
 resolve_local_installable() {
   local installable=$1
-  local flake_dir resolved_flake_dir
+  local flake_dir resolved_flake_dir hash
 
   if ! is_local_installable "$installable"; then
     return 1
@@ -194,7 +233,49 @@ resolve_local_installable() {
     return 1
   fi
 
-  roots_dir=$(project_build_roots_dir "$flake_root") || return 1
+  project_root=$(canonical_dir "$flake_root") || return 1
+
+  case "$project_root/" in
+    /tmp/* | /private/tmp/* | /private/var/folders/*) return 1 ;;
+  esac
+
+  hash=$(hash_value "$project_root") || return 1
+  roots_dir="$build_roots/$hash-$(sanitize_basename "$(basename "$project_root")")"
+}
+
+# Creates the roots_dir that resolve_local_installable set, records its project
+# root in it and roots the flake's inputs.
+prepare_roots_dir() {
+  mkdir -p "$roots_dir"
+  printf '%s\n' "$project_root" > "$roots_dir/project"
+  root_flake_inputs "$flake_root" "$roots_dir"
+}
+
+# Makes LINK an indirect GC root for STORE_PATH, replacing what LINK was.
+add_root() {
+  nix-store --add-root "$1" --indirect -r "$2" >/dev/null 2>&1 || true
+}
+
+# Removes, in the background and at most once a day, the build-roots
+# directories whose recorded project no longer exists. A directory without a
+# `project` file is kept.
+prune_stale_roots() {
+  local stamp=$build_roots/.last-prune
+
+  if [ -n "$(find "$stamp" -mmin -1440 2>/dev/null)" ]; then
+    return
+  fi
+
+  mkdir -p "$build_roots"
+  touch "$stamp"
+
+  (
+    local dir
+    for dir in "$build_roots"/*/; do
+      [ -f "$dir/project" ] || continue
+      [ -d "$(cat "$dir/project")" ] || rm -rf "$dir"
+    done
+  ) >/dev/null 2>&1 &
 }
 
 # --- Flake input rooting ---
@@ -240,9 +321,7 @@ root_flake_inputs() {
       while IFS=$'\t' read -r input_name store_path; do
         # Skip inputs that don't have store paths.
         [ -n "$store_path" ] || continue
-        input_name=$(sanitize_basename "$input_name")
-        nix-store --add-root "$inputs_dir/$input_name" \
-          --indirect -r "$store_path" >/dev/null 2>&1 || true
+        add_root "$inputs_dir/$(sanitize_basename "$input_name")" "$store_path"
       done
   ) &
 }
@@ -253,8 +332,8 @@ resolve_run_target_path() {
   local installable=$1
   shift
   local -a options=("$@")
-  local fragment
-  local flake_ref
+  local flake_ref=${installable%%"#"*}
+  local fragment=""
   local system
   local candidate
 
@@ -262,12 +341,8 @@ resolve_run_target_path() {
 
   case "$installable" in
     *"#"*)
-      flake_ref=${installable%%"#"*}
       fragment=${installable#*"#"}
       fragment=${fragment%%"^"*}
-      ;;
-    *)
-      fragment=""
       ;;
   esac
 
@@ -326,99 +401,45 @@ resolve_run_target_path() {
 
 # Handle `nix build [options] installables...`
 handle_build() {
-  local -a installables=()
-  local -a pass_through=()
-  local has_out_link=false
-  local has_no_link=false
-  local has_json=false
-  local has_print_out_paths=false
+  local -a options positionals rest
+  split_args "$@"
 
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --)
-        shift
-        installables+=("$@")
-        break
-        ;;
-      --out-link | -o)
-        has_out_link=true
-        pass_through+=("$1" "$2")
-        shift 2
-        ;;
-      --out-link=*)
-        has_out_link=true
-        pass_through+=("$1")
-        shift
-        ;;
-      --no-link)
-        has_no_link=true
-        pass_through+=("$1")
-        shift
-        ;;
-      --json)
-        has_json=true
-        pass_through+=("$1")
-        shift
-        ;;
-      --print-out-paths)
-        has_print_out_paths=true
-        pass_through+=("$1")
-        shift
-        ;;
-      -*)
-        if flag_takes_2_args "$1"; then
-          pass_through+=("$1" "$2" "$3")
-          shift 3
-        elif flag_takes_1_arg "$1"; then
-          pass_through+=("$1" "$2")
-          shift 2
-        else
-          pass_through+=("$1")
-          shift
-        fi
-        ;;
-      *)
-        installables+=("$1")
-        shift
-        ;;
-    esac
-  done
-
-  # Default installable is "." if none specified.
+  # The arguments after `--` are installables too. The default is ".".
+  local -a installables=("${positionals[@]}" "${rest[@]:1}")
   if [ ${#installables[@]} -eq 0 ]; then
     installables=(".")
   fi
 
+  local flake_root roots_dir project_root inst
+
   # If user specified --no-link or --out-link, respect their choice and skip
   # output GC root management, but still root flake inputs.
-  if [ "$has_out_link" = true ] || [ "$has_no_link" = true ]; then
+  if has_option --out-link -o --no-link; then
     for inst in "${installables[@]}"; do
       if resolve_local_installable "$inst"; then
-        mkdir -p "$roots_dir"
-        root_flake_inputs "$flake_root" "$roots_dir"
+        prepare_roots_dir
       fi
     done
-    exec nix build "${pass_through[@]}" "${installables[@]}"
+    exec nix build "${options[@]}" "${installables[@]}"
   fi
 
-  # Check if any installable references a local flake.
+  # Check if any installable references a local flake that gets roots.
   local has_local=false
   for inst in "${installables[@]}"; do
-    if is_local_installable "$inst"; then
+    if resolve_local_installable "$inst"; then
       has_local=true
       break
     fi
   done
 
   if [ "$has_local" = false ]; then
-    exec nix build "${pass_through[@]}" "${installables[@]}"
+    exec nix build "${options[@]}" "${installables[@]}"
   fi
 
-  local flake_root roots_dir
   local -a internal_pass_through=()
   local arg
 
-  for arg in "${pass_through[@]}"; do
+  for arg in "${options[@]}"; do
     case "$arg" in
       --json | --print-out-paths) ;;
       *) internal_pass_through+=("$arg") ;;
@@ -429,8 +450,7 @@ handle_build() {
   # them in parallel, then root the realized outputs for local flakes.
   for inst in "${installables[@]}"; do
     if resolve_local_installable "$inst"; then
-      mkdir -p "$roots_dir"
-      root_flake_inputs "$flake_root" "$roots_dir"
+      prepare_roots_dir
     fi
   done
 
@@ -455,7 +475,7 @@ handle_build() {
           root_name="$attr_name-$output_name"
         fi
 
-        nix-store --add-root "$packages_dir/$root_name" --indirect -r "$store_path" >/dev/null 2>&1 || true
+        add_root "$packages_dir/$root_name" "$store_path"
       done < <(printf '%s' "$build_json" |
         jq -r ".[$i].outputs | to_entries[] | [.key, .value] | @tsv" 2>/dev/null)
 
@@ -465,160 +485,65 @@ handle_build() {
     i=$((i + 1))
   done
 
-  if [ "$has_json" = true ]; then
+  if has_option --json; then
     printf '%s\n' "$build_json"
-  elif [ "$has_print_out_paths" = true ]; then
+  elif has_option --print-out-paths; then
     printf '%s' "$build_json" | jq -r '.[] | .outputs | to_entries[] | .value' 2>/dev/null
   fi
 }
 
 # Handle `nix develop [options] installables...`
 handle_develop() {
-  local installable=""
-  local -a pass_through=()
-  local has_profile=false
+  local -a options positionals rest
+  split_args "$@"
 
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      # `--command`/`-c` consumes all remaining arguments as the command
-      # to run inside the devshell.
-      --command | -c)
-        pass_through+=("$@")
-        break
-        ;;
-      --)
-        pass_through+=("--")
-        shift
-        pass_through+=("$@")
-        break
-        ;;
-      --profile)
-        has_profile=true
-        pass_through+=("$1" "$2")
-        shift 2
-        ;;
-      --profile=*)
-        has_profile=true
-        pass_through+=("$1")
-        shift
-        ;;
-      -*)
-        if flag_takes_2_args "$1"; then
-          pass_through+=("$1" "$2" "$3")
-          shift 3
-        elif flag_takes_1_arg "$1"; then
-          pass_through+=("$1" "$2")
-          shift 2
-        else
-          pass_through+=("$1")
-          shift
-        fi
-        ;;
-      *)
-        if [ -z "$installable" ]; then
-          installable=$1
-        else
-          pass_through+=("$1")
-        fi
-        shift
-        ;;
-    esac
-  done
+  # The first positional is the installable, and `rest` is the command to run
+  # inside the devshell.
+  local installable=${positionals[0]:-.}
+  options+=("${positionals[@]:1}")
 
-  if [ -z "$installable" ]; then
-    installable="."
+  # If the user specified --profile, it's their GC root.
+  local flake_root roots_dir project_root
+  if ! has_option --profile && resolve_local_installable "$installable"; then
+    prepare_roots_dir
+
+    # The devshell's environment is built through a temporary profile, whose
+    # generation then gets a plain GC root, so that only the latest environment
+    # stays rooted.
+    local devshell_root tmp_dir
+    devshell_root=$roots_dir/devshells/$(fs_safe_attr_name "$installable")
+    mkdir -p "$roots_dir/devshells"
+    tmp_dir=$(mktemp -d "$roots_dir/devshells/.tmp.XXXXXX")
+    if "$real_nix" develop --profile "$tmp_dir/profile" "$installable" "${options[@]}" --command true >/dev/null; then
+      rm -f "$devshell_root" "$devshell_root"-[0-9]*-link
+      add_root "$devshell_root" "$(readlink -f "$tmp_dir/profile")"
+    fi
+    rm -rf "$tmp_dir"
   fi
-
-  # If user specified --profile, respect their choice.
-  if [ "$has_profile" = true ]; then
-    exec env PATH="$wrapper_bin_dir:$PATH" "$real_nix" develop \
-      "$installable" "${pass_through[@]}"
-  fi
-
-  local flake_root roots_dir
-
-  if ! resolve_local_installable "$installable"; then
-    exec env PATH="$wrapper_bin_dir:$PATH" "$real_nix" develop \
-      "$installable" "${pass_through[@]}"
-  fi
-
-  local attr_name
-  attr_name=$(fs_safe_attr_name "$installable")
-
-  mkdir -p "$roots_dir"
-  root_flake_inputs "$flake_root" "$roots_dir"
-  mkdir -p "$roots_dir/devshells"
 
   exec env PATH="$wrapper_bin_dir:$PATH" "$real_nix" develop \
-    --profile "$roots_dir/devshells/$attr_name" \
-    "$installable" "${pass_through[@]}"
+    "$installable" "${options[@]}" "${rest[@]}"
 }
 
 # Handle `nix run [options] installables... [-- args...]`
 handle_run() {
-  local installable=""
-  local -a options=()
-  local -a passthrough_args=()
-  local seen_dashdash=false
+  local -a options positionals rest
+  split_args "$@"
 
-  while [ $# -gt 0 ]; do
-    if [ "$seen_dashdash" = true ]; then
-      passthrough_args+=("$1")
-      shift
-      continue
-    fi
+  # The first positional is the installable, and the other positionals and the
+  # arguments after `--` go to the program.
+  local installable=${positionals[0]:-.}
+  local -a passthrough_args=("${positionals[@]:1}" "${rest[@]:1}")
 
-    case "$1" in
-      --)
-        seen_dashdash=true
-        shift
-        ;;
-      -*)
-        if flag_takes_2_args "$1"; then
-          options+=("$1" "$2" "$3")
-          shift 3
-        elif flag_takes_1_arg "$1"; then
-          options+=("$1" "$2")
-          shift 2
-        else
-          options+=("$1")
-          shift
-        fi
-        ;;
-      *)
-        if [ -z "$installable" ]; then
-          installable=$1
-        else
-          passthrough_args+=("$1")
-        fi
-        shift
-        ;;
-    esac
-  done
-
-  if [ -z "$installable" ]; then
-    installable="."
-  fi
-
-  local flake_root roots_dir
+  local flake_root roots_dir project_root
 
   if ! resolve_local_installable "$installable"; then
-    if [ ${#passthrough_args[@]} -gt 0 ]; then
-      exec nix run "${options[@]}" "$installable" -- "${passthrough_args[@]}"
-    else
-      exec nix run "${options[@]}" "$installable"
-    fi
+    exec nix run "${options[@]}" "$installable" -- "${passthrough_args[@]}"
   fi
 
-  mkdir -p "$roots_dir"
-  root_flake_inputs "$flake_root" "$roots_dir"
+  prepare_roots_dir
 
-  if [ ${#passthrough_args[@]} -gt 0 ]; then
-    nix run "${options[@]}" "$installable" -- "${passthrough_args[@]}"
-  else
-    nix run "${options[@]}" "$installable"
-  fi
-
+  nix run "${options[@]}" "$installable" -- "${passthrough_args[@]}"
   local run_exit=$?
 
   # After a successful run, root the resulting store path in the background.
@@ -629,9 +554,7 @@ handle_run() {
       local target
       target=$(resolve_run_target_path "$installable" "${options[@]}") || exit 0
       [ -n "$target" ] || exit 0
-      local attr_name
-      attr_name=$(fs_safe_attr_name "$installable")
-      nix-store --add-root "$roots_dir/apps/$attr_name" --indirect -r "$target" >/dev/null 2>&1 || true
+      add_root "$roots_dir/apps/$(fs_safe_attr_name "$installable")" "$target"
     ) >/dev/null 2>&1 &
   fi
 
@@ -645,130 +568,51 @@ handle_run() {
 # the packages on $PATH. We pre-build each local installable with --out-link to
 # create GC roots, then run the real `nix shell`.
 handle_shell() {
-  local -a installables=()
-  local -a pass_through=()
+  local -a options positionals rest
+  split_args "$@"
 
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      # `--command`/`-c` consumes all remaining arguments as the command.
-      --command | -c)
-        pass_through+=("$@")
-        break
-        ;;
-      --)
-        pass_through+=("--")
-        shift
-        pass_through+=("$@")
-        break
-        ;;
-      -*)
-        if flag_takes_2_args "$1"; then
-          pass_through+=("$1" "$2" "$3")
-          shift 3
-        elif flag_takes_1_arg "$1"; then
-          pass_through+=("$1" "$2")
-          shift 2
-        else
-          pass_through+=("$1")
-          shift
-        fi
-        ;;
-      *)
-        installables+=("$1")
-        shift
-        ;;
-    esac
-  done
-
+  # `rest` is the command to run inside the shell.
+  local -a installables=("${positionals[@]}")
   if [ ${#installables[@]} -eq 0 ]; then
     installables=(".")
   fi
 
   # Pre-build each local installable to create GC roots.
-  local flake_root roots_dir
+  local flake_root roots_dir project_root inst
   for inst in "${installables[@]}"; do
     if resolve_local_installable "$inst"; then
-      local attr_name
-      attr_name=$(fs_safe_attr_name "$inst")
-      mkdir -p "$roots_dir"
-      root_flake_inputs "$flake_root" "$roots_dir"
+      prepare_roots_dir
       mkdir -p "$roots_dir/packages"
-      nix build --out-link "$roots_dir/packages/$attr_name" \
+      nix build --out-link "$roots_dir/packages/$(fs_safe_attr_name "$inst")" \
         "$inst" 2>/dev/null || true
     fi
   done
 
   exec env PATH="$wrapper_bin_dir:$PATH" "$real_nix" shell \
-    "${installables[@]}" "${pass_through[@]}"
+    "${installables[@]}" "${options[@]}" "${rest[@]}"
 }
 
 # Handle `nix flake check [options] [flake-url]`
 handle_flake_check() {
-  local flake_url=""
-  local -a pass_through=()
+  local -a options positionals rest
+  split_args "$@"
 
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --)
-        pass_through+=("--")
-        shift
-        break
-        ;;
-      -*)
-        if flag_takes_2_args "$1"; then
-          pass_through+=("$1" "$2" "$3")
-          shift 3
-        elif flag_takes_1_arg "$1"; then
-          pass_through+=("$1" "$2")
-          shift 2
-        else
-          pass_through+=("$1")
-          shift
-        fi
-        ;;
-      *)
-        flake_url=$1
-        shift
-        ;;
-    esac
-  done
-
-  if [ -z "$flake_url" ]; then
-    flake_url="."
+  # The flake is the last positional.
+  local flake_url=.
+  if [ ${#positionals[@]} -gt 0 ]; then
+    flake_url=${positionals[-1]}
   fi
 
-  local flake_root roots_dir
+  local flake_root roots_dir project_root
 
-  if ! is_local_installable "$flake_url"; then
-    exec nix flake check "${pass_through[@]}" "$flake_url"
+  if ! resolve_local_installable "$flake_url"; then
+    exec nix flake check "${options[@]}" "$flake_url" "${rest[@]}"
   fi
 
-  local flake_dir
-  flake_dir=$(extract_flake_dir "$flake_url")
-
-  local resolved_flake_dir
-  case "$flake_dir" in
-    /*) resolved_flake_dir=$flake_dir ;;
-    *) resolved_flake_dir=$PWD/$flake_dir ;;
-  esac
-
-  if [ -d "$resolved_flake_dir" ] && [ -f "$resolved_flake_dir/flake.nix" ]; then
-    flake_root=$resolved_flake_dir
-  elif flake_root=$(cd "$resolved_flake_dir" 2>/dev/null && find_flake_root); then
-    : # found it
-  else
-    exec nix flake check "${pass_through[@]}" "$flake_url"
-  fi
-
-  roots_dir=$(project_build_roots_dir "$flake_root") || {
-    exec nix flake check "${pass_through[@]}" "$flake_url"
-  }
-
-  mkdir -p "$roots_dir"
-  root_flake_inputs "$flake_root" "$roots_dir"
+  prepare_roots_dir
 
   # Run the actual flake check.
-  nix flake check "${pass_through[@]}" "$flake_url"
+  nix flake check "${options[@]}" "$flake_url" "${rest[@]}"
   local check_exit=$?
 
   # If checks passed, build each check output to create GC roots.
@@ -796,18 +640,13 @@ handle_flake_check() {
 # Handle `nix fmt [options] [args...]`
 handle_fmt() {
   local -a pass_through=("$@")
-  local flake_root roots_dir
+  local flake_root roots_dir project_root
 
-  flake_root=$(find_flake_root) || {
+  if ! resolve_local_installable .; then
     exec nix fmt "${pass_through[@]}"
-  }
+  fi
 
-  roots_dir=$(project_build_roots_dir "$flake_root") || {
-    exec nix fmt "${pass_through[@]}"
-  }
-
-  mkdir -p "$roots_dir"
-  root_flake_inputs "$flake_root" "$roots_dir"
+  prepare_roots_dir
 
   # Build the formatter to create a GC root, then run fmt.
   nix build --out-link "$roots_dir/formatter" \
@@ -854,6 +693,8 @@ done
 if [ -z "$subcommand" ]; then
   exec nix "${subcommand_args[@]}"
 fi
+
+prune_stale_roots
 
 case "$subcommand" in
   build)

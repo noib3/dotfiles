@@ -19,7 +19,6 @@ let
       pkgs.jq
     ];
     runtimeEnv = {
-      DOCUMENTS = config.lib.mine.documentsDir;
       XDG_STATE_HOME = config.xdg.stateHome;
     };
     text = ''

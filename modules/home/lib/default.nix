@@ -9,11 +9,7 @@
   config.lib.mine = rec {
     base64Encode = import ./base64-encode.nix lib;
 
-    documentsDir =
-      if config.modules.proton-drive.enable then
-        config.modules.proton-drive.directory
-      else
-        "${config.home.homeDirectory}/Documents";
+    documentsDir = "${config.home.homeDirectory}/Documents";
 
     # The absolute path to the root of this repository.
     dotfilesDir = "${documentsDir}/dotfiles";

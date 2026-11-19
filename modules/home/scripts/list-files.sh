@@ -20,8 +20,6 @@ fi
 # The absolute path to the given directory.
 DIR_PATH="$(cd "$1" && pwd)"
 
-DOCS_NAME="${DOCS_DIR##*/}"
-
 # Prints the frecent files under the given directory, from the most to the least
 # frecent, colored like the ones printed by fd.
 emit_frecent_files() {
@@ -96,13 +94,6 @@ emit_files() {
   fi
 
   fd --base-directory="$DIR_PATH" --hidden --strip-cwd-prefix --type=f --color=always
-
-  # If the documents directory is a symlink, scan it explicitly since fd doesn't
-  # follow symlinks.
-  if [ -L "$DIR_PATH/$DOCS_NAME" ]; then
-    fd --base-directory="$DOCS_DIR" --hidden --strip-cwd-prefix --type=f --color=always |
-      sed -u "s|^|"$'\x1b['"${OLD_DIRS_COL}m${DOCS_NAME}/|"
-  fi
 }
 
 recolor_dirs() {
