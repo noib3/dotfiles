@@ -76,6 +76,8 @@ in
     };
   };
   modules.colorschemes.${hostConfig.modules.colorschemes.name}.enable = true;
+  # The guest uses the host's SSH agent through Lima's agent forwarding.
+  modules.proton-pass.sshAgent.enable = false;
   modules.terminfo.entries = hostConfig.modules.terminfo.entries;
   systemd.user.services.codex-provider-proxy = lib.mkIf shouldProxyModelProvider {
     Unit = {

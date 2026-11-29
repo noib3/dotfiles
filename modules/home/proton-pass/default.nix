@@ -106,6 +106,38 @@ in
         longer declared is deleted.
       '';
     };
+
+    sshAgent = {
+      enable = mkOption {
+        type = types.bool;
+        default = cfg.enable;
+        defaultText = literalExpression "config.modules.proton-pass.enable";
+        description = "Whether to enable Proton Pass's SSH agent.";
+      };
+
+      vault = mkOption {
+        type = types.nullOr (
+          types.addCheck types.attrs (vault: vault ? shareId)
+          // {
+            description = "Proton Pass vault, from `modules.proton-pass.vaults`";
+            descriptionClass = "noun";
+          }
+        );
+        default = null;
+        example = literalExpression "config.modules.proton-pass.vaults.Personal";
+        description = ''
+          The vault holding the SSH keys the agent serves. Leaving it null lets
+          the agent serve keys from every vault.
+        '';
+      };
+
+      socketPath = mkOption {
+        type = types.singleLineStr;
+        readOnly = true;
+        default = "${config.xdg.stateHome}/proton-pass/ssh-agent.sock";
+        description = "The path of the agent's socket.";
+      };
+    };
   };
 
   config = mkMerge [
@@ -114,6 +146,10 @@ in
         {
           assertion = cfg.secrets == { } || cfg.enable;
           message = "modules.proton-pass.secrets needs modules.proton-pass.enable";
+        }
+        {
+          assertion = !cfg.sshAgent.enable || cfg.enable;
+          message = "modules.proton-pass.sshAgent needs modules.proton-pass.enable";
         }
       ];
     }
@@ -153,5 +189,55 @@ in
             )}
           '';
     })
+
+    (mkIf (cfg.enable && cfg.sshAgent.enable) (
+      let
+        agentCommand = [
+          (getExe pkgs.proton-pass-cli)
+          "ssh-agent"
+          "start"
+          "--socket-path"
+          cfg.sshAgent.socketPath
+        ]
+        ++ optionals (cfg.sshAgent.vault != null) [
+          "--share-id"
+          cfg.sshAgent.vault.shareId
+        ];
+      in
+      mkMerge [
+        {
+          programs.ssh.settings."*".IdentityAgent = cfg.sshAgent.socketPath;
+        }
+
+        (mkIf pkgs.stdenv.hostPlatform.isDarwin {
+          launchd.agents.proton-pass-ssh-agent = {
+            enable = true;
+            config = {
+              ProgramArguments = agentCommand;
+              RunAtLoad = true;
+              KeepAlive = {
+                SuccessfulExit = false;
+              };
+              StandardOutPath = "${config.xdg.stateHome}/proton-pass/ssh-agent.log";
+              StandardErrorPath = "${config.xdg.stateHome}/proton-pass/ssh-agent.log";
+            };
+          };
+        })
+
+        (mkIf pkgs.stdenv.hostPlatform.isLinux {
+          systemd.user.services.proton-pass-ssh-agent = {
+            Unit.Description = "Proton Pass SSH agent";
+
+            Service = {
+              ExecStart = escapeShellArgs agentCommand;
+              Restart = "on-failure";
+              RestartSec = "5s";
+            };
+
+            Install.WantedBy = [ "default.target" ];
+          };
+        })
+      ]
+    ))
   ];
 }
