@@ -25,13 +25,9 @@ in
           User = "root";
         };
         "*" = {
-          AddKeysToAgent = "yes";
           Compression = true;
           HashKnownHosts = true;
           UserKnownHostsFile = knownHostsFile;
-        }
-        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
-          UseKeychain = "yes";
         };
       };
     };

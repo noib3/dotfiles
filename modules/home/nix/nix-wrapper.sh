@@ -247,7 +247,7 @@ resolve_local_installable() {
 # root in it and roots the flake's inputs.
 prepare_roots_dir() {
   mkdir -p "$roots_dir"
-  printf '%s\n' "$project_root" > "$roots_dir/project"
+  printf '%s\n' "$project_root" >"$roots_dir/project"
   root_flake_inputs "$flake_root" "$roots_dir"
 }
 

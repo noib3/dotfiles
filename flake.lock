@@ -693,11 +693,11 @@
         "zig-overlay": "zig-overlay"
       },
       "locked": {
-        "lastModified": 1795086197,
-        "narHash": "sha256-22Pjha3MajXHmxL55HZsqyt8QMFQ1jhs9i3TxKuWAX8=",
+        "lastModified": 1796791653,
+        "narHash": "sha256-SOSrja4vRGL8ZCykRUhVrb9D/2u8UkzyKVD7qI+Z1sE=",
         "owner": "noib3",
         "repo": "nvim-config",
-        "rev": "1eb3a85dc59e5f75781b82406a506bbcab884628",
+        "rev": "0d87801f2820606b4a5b57fde6506b40a520d107",
         "type": "github"
       },
       "original": {

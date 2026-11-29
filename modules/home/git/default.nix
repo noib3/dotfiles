@@ -19,6 +19,13 @@ in
     programs.git = {
       enable = true;
 
+      ignores = [
+        # Claude Code's local project settings.
+        "**/.claude/settings.local.json"
+        # nix-direnv's per-project cache.
+        ".direnv/"
+      ];
+
       settings = {
         init.defaultBranch = "main";
 
