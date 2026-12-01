@@ -14,7 +14,7 @@
       default =
         {
           "skunk@macos" = 22.75;
-          stolen-bride = 22.0;
+          "stolen-bride@macos" = 22.0;
         }
         .${config.machines.current.name} or 16.5;
     };

@@ -290,6 +290,26 @@
         "type": "github"
       }
     },
+    "disko": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796026689,
+        "narHash": "sha256-D95UsazXHYGv3cCKoiKAdkWttY+IewbtrCy1IB/b7rQ=",
+        "owner": "nix-community",
+        "repo": "disko",
+        "rev": "b4b178f363e2e301a6137d734414b1c0182690aa",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "disko",
+        "type": "github"
+      }
+    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -417,6 +437,57 @@
       "original": {
         "owner": "ibhagwan",
         "repo": "fzf-lua",
+        "type": "github"
+      }
+    },
+    "gravity-bootloader": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1794288994,
+        "narHash": "sha256-NUHM5INS4hlnEDjliiNbZ0wjoRreHA6AMTwbSHitOrg=",
+        "owner": "GravityLinux",
+        "repo": "bootloader",
+        "rev": "f5f5d4520587b6b8e2d8eb4d866baae129f47765",
+        "type": "github"
+      },
+      "original": {
+        "owner": "GravityLinux",
+        "repo": "bootloader",
+        "rev": "f5f5d4520587b6b8e2d8eb4d866baae129f47765",
+        "type": "github"
+      }
+    },
+    "gravity-linux": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795095000,
+        "narHash": "sha256-c+fOJqeqqwiHs9Cdz0RVZ/nReLgh0VEF3iEbGuq6o4E=",
+        "owner": "GravityLinux",
+        "repo": "linux",
+        "rev": "c7e7b86aed0c4c052851e5c3b2c02088c0602f02",
+        "type": "github"
+      },
+      "original": {
+        "owner": "GravityLinux",
+        "repo": "linux",
+        "rev": "c7e7b86aed0c4c052851e5c3b2c02088c0602f02",
+        "type": "github"
+      }
+    },
+    "gravity-packages": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795138776,
+        "narHash": "sha256-LNwdHXPheMSO/PdWGhYvwbsQRwIJuiZTdwWSZ+qEnzs=",
+        "owner": "GravityLinux",
+        "repo": "packages",
+        "rev": "2664badde5808d75644964d00d3b8ebc22abdba4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "GravityLinux",
+        "repo": "packages",
+        "rev": "2664badde5808d75644964d00d3b8ebc22abdba4",
         "type": "github"
       }
     },
@@ -710,6 +781,29 @@
       "original": {
         "owner": "NixOS",
         "repo": "nixos-hardware",
+        "type": "github"
+      }
+    },
+    "nixos-m4-mini": {
+      "inputs": {
+        "gravity-bootloader": "gravity-bootloader",
+        "gravity-linux": "gravity-linux",
+        "gravity-packages": "gravity-packages",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796182919,
+        "narHash": "sha256-L+ev/h0JZDpz71IlFyL/my01Ihp7PxYVpVm3bnbyZKs=",
+        "owner": "noib3",
+        "repo": "nixos-m4-mini",
+        "rev": "2321fbc74979aadfd51bf83d15630640c00d3e10",
+        "type": "github"
+      },
+      "original": {
+        "owner": "noib3",
+        "repo": "nixos-m4-mini",
         "type": "github"
       }
     },
@@ -1023,12 +1117,14 @@
         "claude-code-nix": "claude-code-nix",
         "codex-cli-nix": "codex-cli-nix",
         "codex-lb": "codex-lb",
+        "disko": "disko",
         "flake-parts": "flake-parts_2",
         "home-manager": "home-manager",
         "jujutsu": "jujutsu",
         "neovim": "neovim",
         "nix-darwin": "nix-darwin",
         "nixos-hardware": "nixos-hardware",
+        "nixos-m4-mini": "nixos-m4-mini",
         "nixpkgs": "nixpkgs_3",
         "rust-overlay": "rust-overlay",
         "treefmt-nix": "treefmt-nix_2"
