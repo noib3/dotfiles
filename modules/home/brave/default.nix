@@ -432,6 +432,11 @@ in
       }) cfg.extensions;
     };
 
+    # Brave's own signature breaks when the launcher replaces its executable.
+    modules.macosCodesign.appBundles =
+      optional (isDarwin && needsWrapping)
+        "${config.home.homeDirectory}/Applications/Home Manager Apps/Brave Browser.app";
+
     modules.macOSPreferences.apps."com.brave.Browser".forced = cfg.policies // {
       SUAutomaticallyUpdate = false;
       SUEnableAutomaticChecks = false;
@@ -478,21 +483,6 @@ in
                 inherit isDarwin;
               }
             );
-      }
-      // optionalAttrs (isDarwin && needsWrapping) {
-        codesignBraveAppBundle = lib.hm.dag.entryAfter [ "copyApps" ] (
-          let
-            braveAppBundlePath = "${config.home.homeDirectory}/Applications/Home Manager Apps/Brave Browser.app";
-          in
-          ''
-            if [[ -d "${braveAppBundlePath}" ]]; then
-              if ! /usr/bin/codesign --verify --deep --strict --verbose=0 "${braveAppBundlePath}" >/dev/null 2>&1; then
-                run /usr/bin/xattr -cr "${braveAppBundlePath}"
-                run /usr/bin/codesign --force --deep --sign - "${braveAppBundlePath}" >/dev/null 2>&1
-              fi
-            fi
-          ''
-        );
       }
       // optionalAttrs (isDarwin && cfg.isDefaultBrowser) {
         setBraveAsDefaultBrowser = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

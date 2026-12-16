@@ -21,10 +21,7 @@
           enable = true;
           width = 80;
         };
-        programs.shfmt = {
-          enable = true;
-          useEditorConfig = true;
-        };
+        programs.shfmt.enable = true;
       };
     };
 }

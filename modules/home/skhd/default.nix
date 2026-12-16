@@ -12,7 +12,7 @@
 # - System Settings > Privacy & Security > Accessibility;
 # - click the '+' icon;
 # - press cmd-shift-g to open "Go to folder";
-# - paste "~/.local/state/nix/profile/bin";
+# - paste "~/.local/state/codesign/bin";
 # - select the skhd binary;
 with lib;
 let
@@ -34,8 +34,11 @@ in
       }
     ];
 
+    modules.macosCodesign.binaries.skhd.package = pkgs.skhd;
+
     services.skhd = {
       enable = true;
+      package = config.modules.macosCodesign.binaries.skhd.wrapper;
 
       config = ''
         # Launch apps.

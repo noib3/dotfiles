@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  pkgs,
   ...
 }:
 
@@ -11,7 +12,7 @@
 # - System Settings > Privacy & Security > Accessibility;
 # - click the '+' icon;
 # - press cmd-shift-g to open "Go to folder";
-# - paste "~/.local/state/nix/profile/bin";
+# - paste "~/.local/state/codesign/bin";
 # - select the Yabai binary;
 with lib;
 let
@@ -27,8 +28,11 @@ in
   };
 
   config = mkIf cfg.enable {
+    modules.macosCodesign.binaries.yabai.package = pkgs.yabai;
+
     services.yabai = {
       enable = true;
+      package = config.modules.macosCodesign.binaries.yabai.wrapper;
 
       config = {
         layout = "bsp";
